@@ -52,8 +52,9 @@ if [[ ${SIGN:-} == 1 ]]; then
   pub=$(mktemp)
   r 'cat ~/.ssh/id_ed25519.pub' >"$pub"
   # Needs the admin:ssh_signing_key scope: gh auth refresh -s admin:ssh_signing_key
-  gh api user/ssh_signing_keys --jq '.[].key' |
-    grep -qF "$(awk '{ print $2 }' "$pub")" || gh ssh-key add "$pub" --type signing --title "$name signing $(date +%F)"
+  signing_keys=$(gh api user/ssh_signing_keys --jq '.[].key')
+  grep -qF "$(awk '{ print $2 }' "$pub")" <<<"$signing_keys" ||
+    gh ssh-key add "$pub" --type signing --title "$name signing $(date +%F)"
   rm -f "$pub"
 fi
 
