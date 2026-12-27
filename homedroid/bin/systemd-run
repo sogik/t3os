@@ -1,0 +1,80 @@
+#!/usr/bin/python3
+"""Stands in for `systemd-run --user` in containers without systemd.
+
+Used only by t3os-space: starts a program of an agent screen in its own session
+and records its PID and start time under the screen's slice so the matching
+systemctl stand-in can stop the entire session cleanly.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+SPACES_DIR = os.environ.get("T3OS_SPACES_DIR", "/tmp/t3os-spaces")
+LOGS_DIR = os.environ.get("T3OS_LOGS_DIR", "/tmp/t3os-logs")
+SELF_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def main() -> None:
+    env = dict(os.environ)
+    cwd = None
+    slice_ = ""
+    unit = ""
+    args = sys.argv[1:]
+    while args and args[0] != "--":
+        a = args.pop(0)
+        if a == "-E":
+            k, v = args.pop(0).split("=", 1)
+            env[k] = v
+        elif a.startswith("--slice="):
+            slice_ = a[8:]
+        elif a.startswith("--unit="):
+            unit = a[7:]
+        elif a.startswith("--working-directory="):
+            cwd = a[20:]
+        elif a.startswith("--property="):
+            pass
+        elif a not in ("--user", "--quiet", "--collect", "--expand-environment=no"):
+            sys.exit(f"systemd-run (container): unknown option {a}")
+    if not args or args[0] != "--" or len(args) < 2:
+        sys.exit("systemd-run (container): missing command after --")
+    argv = args[1:]
+
+    # Programs inside the screen get the normal PATH without these stand-ins.
+    path_parts = [p for p in env.get("PATH", "").split(":") if p and os.path.abspath(p) != SELF_DIR]
+    env["PATH"] = ":".join(path_parts)
+    os.makedirs(LOGS_DIR, mode=0o700, exist_ok=True)
+
+    def child_setup() -> None:
+        # When memory runs low, prefer reclaiming an agent's browser over T3 Code.
+        try:
+            with open("/proc/self/oom_score_adj", "w", encoding="utf-8") as f:
+                f.write("500")
+        except OSError:
+            pass
+
+    log_name = unit or f"{slice_}-{os.path.basename(argv[0])}"
+    with open(os.path.join(LOGS_DIR, f"{log_name}.log"), "ab") as log:
+        proc = subprocess.Popen(
+            argv,
+            env=env,
+            cwd=cwd or env.get("HOME"),
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            start_new_session=True,
+            preexec_fn=child_setup,
+        )
+
+    run_dir = os.path.join(SPACES_DIR, "run", slice_)
+    os.makedirs(run_dir, mode=0o700, exist_ok=True)
+    with open(f"/proc/{proc.pid}/stat", encoding="utf-8", errors="replace") as f:
+        started = f.read().rsplit(")", 1)[1].split()[19]
+    with open(os.path.join(run_dir, str(proc.pid)), "w", encoding="utf-8") as f:
+        f.write(started)
+
+
+if __name__ == "__main__":
+    main()

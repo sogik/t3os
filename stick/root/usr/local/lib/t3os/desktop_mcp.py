@@ -66,6 +66,10 @@ class Image:
         self.data = data
 
 
+def in_container() -> bool:
+    return os.environ.get("T3OS_CONTAINER") == "1" or os.path.exists("/etc/t3os/homedroid")
+
+
 def daemon(msg: dict, retry: bool = True) -> dict:
     """Sends one request on this session's daemon connection. Opens it and
     creates the space on first use. Call with lock held."""
@@ -77,13 +81,17 @@ def daemon(msg: dict, retry: bool = True) -> dict:
         except OSError:
             owner = None  # no service yet: the connection below says so
         if owner and (not stat.S_ISDIR(owner.st_mode) or owner.st_uid != os.getuid()):
+            fix = "restart Agent Screens in Homedroid" if in_container() else "run: systemctl --user restart t3os-spaced"
             raise RuntimeError(f"{SPACES} does not belong to this user. Remove it (sudo rm -rf {SPACES}), "
-                               "then run: systemctl --user restart t3os-spaced")
+                               f"then {fix}")
         conn = socket.socket(socket.AF_UNIX)
         try:
             conn.connect(f"{SPACES}/ctl.sock")
         except OSError as error:
             conn.close()
+            if in_container():
+                raise RuntimeError(f"the screen service does not answer ({error}). "
+                                   "Make sure Agent Screens is turned on in T3 Code settings and finished installing.") from None
             raise RuntimeError(f"the screen service does not answer ({error}). After a start of the PC it "
                                "can need 40 seconds. Wait, then try again.") from None
         space["conn"], space["io"] = conn, conn.makefile("rw")
@@ -478,7 +486,11 @@ def launch(command: str) -> str:
     This tool does not wait for it. On a private screen, output goes to the
     journal. The reply then names the unit."""
     unit = spawn(["bash", "-lc", command])
-    return told(f"started. Read output with: journalctl --user -u {unit}" if unit else "started")
+    if not unit:
+        return told("started")
+    if in_container():
+        return told(f"started. Read output in: /tmp/t3os-logs/{unit}.log")
+    return told(f"started. Read output with: journalctl --user -u {unit}")
 
 
 @tool

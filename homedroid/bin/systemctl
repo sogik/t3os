@@ -1,0 +1,90 @@
+#!/usr/bin/python3
+"""Stands in for `systemctl --user stop <slice>` in containers without systemd.
+
+Stops every process in the sessions started by the matching systemd-run stand-in
+for the requested slice patterns, and removes the slice tracking folders.
+"""
+
+from __future__ import annotations
+
+import glob
+import os
+import shutil
+import signal
+import sys
+import time
+
+SPACES_DIR = os.environ.get("T3OS_SPACES_DIR", "/tmp/t3os-spaces")
+
+
+def stat_fields(pid: int) -> list[str]:
+    with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+        return f.read().rsplit(")", 1)[1].split()
+
+
+def main() -> None:
+    if sys.argv[1:3] != ["--user", "stop"]:
+        sys.exit("systemctl (container): there is no systemd in this container")
+
+    sessions: set[int] = set()
+    run_base = os.path.join(SPACES_DIR, "run")
+    dirs = [d for name in sys.argv[3:] for d in glob.glob(os.path.join(run_base, name))]
+    for path in (p for d in dirs for p in glob.glob(os.path.join(d, "*"))):
+        base = os.path.basename(path)
+        if not base.isdigit():
+            continue
+        pid = int(base)
+        try:
+            recorded = open(path, encoding="utf-8").read().strip()
+        except OSError:
+            continue
+        try:
+            # The leader can exit while its children keep the session ID. A reused
+            # PID has a different start time and must not be killed.
+            if stat_fields(pid)[19] != recorded:
+                continue
+        except OSError:
+            pass
+        sessions.add(pid)
+
+    uid = os.getuid()
+
+    def members() -> list[int]:
+        found: list[int] = []
+        if not sessions:
+            return found
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            if pid == os.getpid():
+                continue
+            try:
+                if os.stat(f"/proc/{pid}").st_uid != uid:
+                    continue
+                fields = stat_fields(pid)
+                if fields[0] != "Z" and int(fields[3]) in sessions:
+                    found.append(pid)
+            except OSError:
+                continue
+        return found
+
+    def send(sig: int) -> None:
+        for pid in members():
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+
+    send(signal.SIGTERM)
+    for _ in range(20):
+        if not members():
+            break
+        time.sleep(0.1)
+    send(signal.SIGKILL)
+    for d in dirs:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

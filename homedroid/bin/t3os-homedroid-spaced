@@ -1,0 +1,21 @@
+#!/bin/sh
+# Runs t3os-space daemon inside Homedroid's Debian container (no systemd, no :99 main screen).
+set -eu
+
+CONF="$HOME/.config/t3os"
+mkdir -p "$CONF"
+if [ ! -s "$CONF/vncpasswd" ]; then
+  if [ ! -s "$CONF/vnc-password" ]; then
+    (
+      umask 077
+      python3 -c 'import secrets; print("".join(secrets.choice("abcdefghijkmnopqrstuvwxyz23456789") for _ in range(8)), end="")' \
+        >"$CONF/vnc-password"
+    )
+  fi
+  (umask 077 && vncpasswd -f <"$CONF/vnc-password" >"$CONF/vncpasswd.tmp" && mv -f "$CONF/vncpasswd.tmp" "$CONF/vncpasswd")
+fi
+
+export PATH="/usr/local/lib/t3os/homedroid-bin:$PATH"
+export T3OS_CONTAINER=1
+export T3OS_NO_MAIN_SCREEN=1
+exec /usr/bin/python3 /usr/local/bin/t3os-space daemon

@@ -489,7 +489,8 @@ def daemon() -> None:
     SPACES.share()
     if os.path.exists(SOCK):
         os.remove(SOCK)
-    threading.Thread(target=keep_awake, args=(MAIN_PORT, True), daemon=True).start()
+    if os.environ.get("T3OS_NO_MAIN_SCREEN") != "1":
+        threading.Thread(target=keep_awake, args=(MAIN_PORT, True), daemon=True).start()
     with Server(SOCK, Session) as server:
         os.chmod(SOCK, 0o600)
         server.serve_forever()

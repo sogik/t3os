@@ -19,4 +19,12 @@ case "$screen $*" in
       set -- "--user-data-dir=$space/chrome" --no-first-run --no-default-browser-check --password-store=basic "$@"
     fi ;;
 esac
+# In Homedroid/PRoot containers, the Android kernel lacks user namespaces.
+if [ -f /etc/t3os/homedroid ] || [ "${T3OS_NO_SANDBOX:-}" = 1 ]; then
+  case " $* " in
+    *" --no-sandbox "*) ;;
+    *) set -- --no-sandbox --test-type "$@" ;;
+  esac
+fi
+
 exec /usr/bin/google-chrome-stable "$@"

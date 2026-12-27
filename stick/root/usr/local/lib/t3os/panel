@@ -18,8 +18,10 @@ if [ -s "$conf/wallpaper.png" ]; then
   # shellcheck disable=SC3013 # /bin/sh on Ubuntu is dash, and dash has -nt
   if [ ! -e "$image" ] || [ "$image" -nt "$conf/wallpaper.png" ] || [ "$conf/wallpaper.png" -nt "$image" ]; then
     # The date is read first: a picture that changes during the work has another date.
+    im=magick
+    command -v magick >/dev/null 2>&1 || im=convert
     touch -r "$conf/wallpaper.png" "$image.$$.date" &&
-      magick "$conf/wallpaper.png" -resize "$size^" -gravity center -extent "$size" -depth 8 "png:$image.$$" &&
+      "$im" "$conf/wallpaper.png" -resize "$size^" -gravity center -extent "$size" -depth 8 "png:$image.$$" &&
       touch -r "$image.$$.date" "$image.$$" && mv -f "$image.$$" "$image"
     rm -f "$image.$$.date"
   fi
