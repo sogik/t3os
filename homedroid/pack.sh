@@ -17,7 +17,6 @@ FILES=(
   homedroid/bin/systemctl
   homedroid/bin/t3os-homedroid-spaced
   homedroid/etc/t3os/AGENTS.md
-  homedroid/etc/claude-code/managed-settings.json
   stick/root/usr/local/bin/t3os-space
   stick/root/usr/local/bin/google-chrome
   stick/root/usr/local/lib/t3os/panel

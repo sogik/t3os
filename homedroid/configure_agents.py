@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 CODEX_MARKER = "# Managed by t3os-homedroid from /etc/t3os/AGENTS.md"
@@ -19,21 +20,40 @@ CLAUDE_MARKER = "t3os-homedroid"
 DESKTOP_MCP_NAME = "desktop_mcp.py"
 
 
-def atomic_write(path: Path, text: str) -> None:
+def atomic_write(path: Path, text: str, default_mode: int = 0o600) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    mode = default_mode
+    try:
+        mode = path.stat().st_mode & 0o777
+    except OSError:
+        pass
     tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
-def read_json(path: Path) -> dict:
+def read_json(path: Path) -> dict | None:
     if not path.exists():
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+        if not isinstance(data, dict):
+            print(f"configure_agents: skipping {path}: top-level JSON is not an object", file=sys.stderr)
+            return None
+        return data
+    except (OSError, ValueError) as exc:
+        print(f"configure_agents: skipping {path}: could not parse JSON ({exc})", file=sys.stderr)
+        return None
 
 
 def is_our_desktop_entry(entry: object) -> bool:
@@ -50,6 +70,8 @@ def update_claude_mcp(home: Path, mcp_script: str, enable: bool) -> None:
     if not enable and not path.exists():
         return
     data = read_json(path)
+    if data is None:
+        return
     servers = data.get("mcpServers")
     if not isinstance(servers, dict):
         if not enable:
@@ -67,7 +89,7 @@ def update_claude_mcp(home: Path, mcp_script: str, enable: bool) -> None:
         del servers["desktop"]
     else:
         return
-    atomic_write(path, json.dumps(data, indent=2) + "\n")
+    atomic_write(path, json.dumps(data, indent=2) + "\n", default_mode=0o600)
 
 
 def update_antigravity_mcp(home: Path, mcp_script: str, enable: bool) -> None:
@@ -75,6 +97,8 @@ def update_antigravity_mcp(home: Path, mcp_script: str, enable: bool) -> None:
     if not enable and not path.exists():
         return
     data = read_json(path)
+    if data is None:
+        return
     servers = data.get("mcpServers")
     if not isinstance(servers, dict):
         if not enable:
@@ -91,7 +115,7 @@ def update_antigravity_mcp(home: Path, mcp_script: str, enable: bool) -> None:
         del servers["desktop"]
     else:
         return
-    atomic_write(path, json.dumps(data, indent=2) + "\n")
+    atomic_write(path, json.dumps(data, indent=2) + "\n", default_mode=0o600)
 
 
 def update_codex_mcp(home: Path, mcp_script: str, enable: bool) -> None:
@@ -101,6 +125,9 @@ def update_codex_mcp(home: Path, mcp_script: str, enable: bool) -> None:
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     section_re = re.compile(
         r"(?ms)^[ \t]*\[mcp_servers\.desktop\][ \t]*(?:#[^\n]*)?\n.*?(?=^[ \t]*\[|\Z)"
+    )
+    subtable_re = re.compile(
+        r"(?ms)^[ \t]*\[mcp_servers\.desktop\.[^\]]+\][ \t]*(?:#[^\n]*)?\n.*?(?=^[ \t]*\[|\Z)"
     )
     existing = section_re.search(text)
     if enable:
@@ -115,19 +142,19 @@ def update_codex_mcp(home: Path, mcp_script: str, enable: bool) -> None:
         else:
             sep = "\n\n" if text.strip() else ""
             new_text = text.rstrip("\n") + sep + block
-        atomic_write(path, new_text)
+        atomic_write(path, new_text, default_mode=0o600)
     else:
         if not existing or DESKTOP_MCP_NAME not in existing.group(0):
             return
         before = text[: existing.start()].rstrip("\n")
-        after = text[existing.end() :].lstrip("\n")
+        after = subtable_re.sub("", text[existing.end() :]).lstrip("\n")
         if before and after:
             new_text = before + "\n\n" + after
         elif before:
             new_text = before + "\n"
         else:
             new_text = after
-        atomic_write(path, new_text)
+        atomic_write(path, new_text, default_mode=0o600)
 
 
 def update_managed(etc: Path, lib: Path, enable: bool) -> None:
@@ -163,7 +190,7 @@ def update_managed(etc: Path, lib: Path, enable: bool) -> None:
                 ]
             },
         }
-        atomic_write(claude_settings, json.dumps(settings, indent=2) + "\n")
+        atomic_write(claude_settings, json.dumps(settings, indent=2) + "\n", default_mode=0o644)
         if agents_md.exists():
             if claude_md.is_symlink() or claude_md.exists():
                 claude_md.unlink()
@@ -178,11 +205,11 @@ def update_managed(etc: Path, lib: Path, enable: bool) -> None:
                 f"BASH_ENV = {json.dumps(agent_shell)}\n"
                 'T3OS_AGENT = "codex"\n'
             )
-            atomic_write(codex_managed, codex_text)
+            atomic_write(codex_managed, codex_text, default_mode=0o644)
     else:
         if claude_settings.exists():
             data = read_json(claude_settings)
-            if data.get("_managedBy") == CLAUDE_MARKER:
+            if isinstance(data, dict) and data.get("_managedBy") == CLAUDE_MARKER:
                 claude_settings.unlink()
         if claude_md.is_symlink() and os.readlink(claude_md) == str(agents_md):
             claude_md.unlink()

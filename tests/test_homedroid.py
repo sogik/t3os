@@ -164,6 +164,68 @@ class HomedroidTests(unittest.TestCase):
             self.assertFalse((etc / "claude-code/CLAUDE.md").exists())
             self.assertFalse((etc / "codex/managed_config.toml").exists())
 
+    def test_configure_agents_skips_invalid_json_and_preserves_0600_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp, "home")
+            etc = Path(tmp, "etc")
+            lib = Path(tmp, "lib")
+            home.mkdir()
+            (etc / "t3os").mkdir(parents=True)
+            (etc / "t3os/AGENTS.md").write_text("# Test\n", encoding="utf-8")
+
+            bad_claude = home / ".claude.json"
+            bad_claude.write_text("{not valid json", encoding="utf-8")
+            bad_claude.chmod(0o600)
+
+            (home / ".codex").mkdir()
+            codex_cfg = home / ".codex/config.toml"
+            codex_cfg.write_text('[mcp_servers.engram]\ncommand = "engram"\n', encoding="utf-8")
+            codex_cfg.chmod(0o600)
+
+            script = HOMEDROID / "configure_agents.py"
+            res = subprocess.run(
+                [sys.executable, str(script), "enable", "--home", str(home), "--etc", str(etc), "--lib", str(lib)],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("skipping", res.stderr)
+            self.assertEqual(bad_claude.read_text(encoding="utf-8"), "{not valid json")
+            self.assertEqual(codex_cfg.stat().st_mode & 0o777, 0o600)
+            agy_cfg = home / ".gemini/config/mcp_config.json"
+            self.assertEqual(agy_cfg.stat().st_mode & 0o777, 0o600)
+
+    def test_systemd_run_tolerates_fast_exit_and_systemctl_rejects_traversal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spaces = Path(tmp, "spaces")
+            logs = Path(tmp, "logs")
+            bin_dir = HOMEDROID / "bin"
+            env = {
+                **os.environ,
+                "T3OS_SPACES_DIR": str(spaces),
+                "T3OS_LOGS_DIR": str(logs),
+            }
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(bin_dir / "systemd-run"),
+                    "--user",
+                    "--slice=t3os-space-9.slice",
+                    "--",
+                    "/bin/true",
+                ],
+                env=env,
+                check=True,
+            )
+            bad = subprocess.run(
+                [sys.executable, str(bin_dir / "systemctl"), "--user", "stop", "../escape"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("invalid slice name", bad.stderr)
+
     def test_chrome_wrapper_adds_no_sandbox_only_when_requested(self):
         script = (STICK_ROOT / "usr/local/bin/google-chrome").read_text(encoding="utf-8").replace(
             "exec /usr/bin/google-chrome-stable", "printf '%s\\n'"

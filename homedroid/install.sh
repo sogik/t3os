@@ -88,6 +88,7 @@ install_packages() {
       "https://dl.google.com/linux/direct/google-chrome-stable_current_${arch}.deb"
     "${apt[@]}" install "$deb"
     rm -f "$deb"
+    trap - RETURN
   fi
 
   apt-get clean

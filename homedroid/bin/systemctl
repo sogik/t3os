@@ -28,7 +28,11 @@ def main() -> None:
 
     sessions: set[int] = set()
     run_base = os.path.join(SPACES_DIR, "run")
-    dirs = [d for name in sys.argv[3:] for d in glob.glob(os.path.join(run_base, name))]
+    dirs: list[str] = []
+    for name in sys.argv[3:]:
+        if not name or "/" in name or "\\" in name or ".." in name:
+            sys.exit(f"systemctl (container): invalid slice name {name!r}")
+        dirs.extend(glob.glob(os.path.join(run_base, name)))
     for path in (p for d in dirs for p in glob.glob(os.path.join(d, "*"))):
         base = os.path.basename(path)
         if not base.isdigit():
